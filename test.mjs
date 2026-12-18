@@ -172,14 +172,23 @@ async function callManage(route, body) {
 
 routes.length = 0
 let savedConfig = null
-const manageCtx = makeCtx(undefined)
+let configState = { providers: { kenari: { baseURL: 'https://custom.example' } } }
+const storedKeys = []
+const manageCtx = makeCtx({
+  resolve: async (ref) => {
+    const hit = storedKeys.filter(([name]) => name === ref).at(-1)
+    return hit ? { value: hit[1] } : undefined
+  },
+  set: async (ref, value) => storedKeys.push([ref, value]),
+})
 manageCtx.fiber = { entry: { id: 'provider-usage' } }
 manageCtx.get = (name) =>
   name === 'configEditor'
     ? {
         edit: async (entry, change) => {
           assert.equal(entry.id, 'provider-usage')
-          savedConfig = change({ providers: { kenari: { baseURL: 'https://custom.example' } } }, {})
+          savedConfig = change(structuredClone(configState), {})
+          configState = savedConfig
         },
       }
     : undefined
@@ -189,11 +198,11 @@ apply(manageCtx, {
 })
 const listed = await callManage(routes[1])
 assert.deepEqual(
-  listed.body.providers.map((provider) => [provider.id, provider.enabled]),
+  listed.body.providers.map((provider) => [provider.id, provider.enabled, provider.custom]),
   [
-    ['opencode-go', true],
-    ['kenari', true],
-    ['inferhub', true],
+    ['opencode-go', true, false],
+    ['kenari', true, false],
+    ['inferhub', true, false],
   ],
 )
 const toggled = await callManage(routes[1], { id: 'kenari', enabled: false })
@@ -205,5 +214,68 @@ assert.equal(savedConfig.providers.kenari.baseURL, 'https://custom.example')
 const invalid = await callManage(routes[1], { id: 'unknown', enabled: false })
 assert.equal(invalid.code, 400)
 assert.equal(invalid.body.ok, false)
+
+// Add a custom provider of an existing adapter type; its key goes to the credential store.
+routes.length = 0
+apply(manageCtx, configState)
+const added = await callManage(routes[1], {
+  action: 'add',
+  provider: {
+    id: 'my-inferhub',
+    adapter: 'inferhub',
+    label: 'My InferHub',
+    keyRef: 'MY_INFERHUB_KEY',
+    apiKey: 'sk-test',
+    baseURL: 'https://example.test',
+  },
+})
+assert.equal(added.code, 200, JSON.stringify(added.body))
+assert.equal(added.body.ok, true)
+assert.deepEqual(storedKeys, [['MY_INFERHUB_KEY', 'sk-test']])
+assert.deepEqual(configState.providers['my-inferhub'], {
+  adapter: 'inferhub',
+  label: 'My InferHub',
+  short: 'My InferHub',
+  keyRef: 'MY_INFERHUB_KEY',
+  baseURL: 'https://example.test',
+})
+
+// A fresh activate lists the new custom provider and can remove it again.
+routes.length = 0
+apply(manageCtx, configState)
+const listedCustom = await callManage(routes[1])
+assert.equal(listedCustom.body.providers.at(-1).id, 'my-inferhub')
+assert.equal(listedCustom.body.providers.at(-1).custom, true)
+const removed = await callManage(routes[1], { action: 'remove', id: 'my-inferhub' })
+assert.equal(removed.code, 200, JSON.stringify(removed.body))
+assert.equal('my-inferhub' in configState.providers, false)
+
+const removeBuiltin = await callManage(routes[1], { action: 'remove', id: 'kenari' })
+assert.equal(removeBuiltin.code, 400)
+assert.equal(removeBuiltin.body.ok, false)
+
+// Custom provider participates in usage reads.
+routes.length = 0
+apply(manageCtx, {
+  authFile: '/nonexistent/credentials.yml',
+  providers: {
+    'opencode-go': { authFile: '/nonexistent/opencode-auth.json' },
+    'my-inferhub': {
+      adapter: 'inferhub',
+      label: 'My InferHub',
+      keyRef: 'MY_INFERHUB_KEY',
+      baseURL: 'https://mock/inferhub',
+    },
+  },
+  fetchImpl: async (url) => {
+    if (!(url in fixtures)) return { ok: false, status: 404, text: async () => 'not found' }
+    return { ok: true, json: async () => fixtures[url] }
+  },
+})
+const customUsage = await call(routes[0])
+const custom = customUsage.body.providers.find((provider) => provider.id === 'my-inferhub')
+assert.equal(custom.ok, true)
+assert.equal(custom.label, 'My InferHub')
+assert.equal(custom.lines[0].value, '$1.37')
 
 console.log('provider-usage self-check ok')

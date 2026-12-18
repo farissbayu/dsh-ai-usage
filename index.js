@@ -3,27 +3,30 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 /** The route the Client half reads; API keys never leave the Host. */
-// ponytail: unauthenticated loopback route (usage/balance only). Add a token check if the GUI is ever exposed beyond 127.0.0.1.
+// ponytail: unauthenticated loopback route (usage/balance + config edit). Move behind the settings service if the GUI is exposed beyond 127.0.0.1.
 const ROUTE = '/dsh-plugins/provider-usage'
 const MANAGE_ROUTE = '/dsh-plugins/provider-usage/manage'
 const USER_AGENT = 'dsh-provider-usage/1.0'
 
 export const inject = ['webServer', 'credentials']
 
-const DEFAULTS = {
+const BUILTIN = {
   'opencode-go': {
+    adapter: 'opencode-go',
     label: 'OpenCode Go',
     short: 'Go',
     keyRef: 'OPENCODE_GO_API_KEY',
     endpoint: 'https://opencode.ai/inference/go/v1/usage',
   },
   kenari: {
+    adapter: 'kenari',
     label: 'Kenari',
     short: 'Kenari',
     keyRef: 'KENARI_API_KEY',
     baseURL: 'https://kenari.id',
   },
   inferhub: {
+    adapter: 'inferhub',
     label: 'InferHub',
     short: 'InferHub',
     keyRef: 'INFERHUB_API_KEY',
@@ -53,6 +56,10 @@ function formatUsd(value, balance = false) {
   return '$' + number.toFixed(decimals)
 }
 
+function defaultKeyRef(id) {
+  return id.toUpperCase().replace(/[^A-Z0-9]+/g, '_') + '_API_KEY'
+}
+
 /** Every place the opencode CLI keeps `auth.json`, in lookup order. */
 function candidateOpenCodeAuthFiles() {
   const home = homedir()
@@ -70,7 +77,7 @@ async function resolveKey(ctx, config, provider) {
   const stored = await ctx.credentials?.resolve(provider.keyRef)
   if (stored?.value) return stored.value
 
-  if (provider.id === 'opencode-go') {
+  if (provider.adapter === 'opencode-go') {
     const files = provider.authFile ? [provider.authFile] : candidateOpenCodeAuthFiles()
     for (const file of files) {
       try {
@@ -204,6 +211,37 @@ const ADAPTERS = {
   inferhub: readInferHub,
 }
 
+function collectProviders(config) {
+  const overrides =
+    config.providers && typeof config.providers === 'object' && !Array.isArray(config.providers)
+      ? config.providers
+      : {}
+  const ids = Object.keys(BUILTIN)
+  for (const [id, override] of Object.entries(overrides)) {
+    if (!(id in BUILTIN) && override && typeof override === 'object' && typeof override.adapter === 'string') {
+      ids.push(id)
+    }
+  }
+  return ids
+    .map((id) => {
+      const builtin = BUILTIN[id]
+      const override = overrides[id] && typeof overrides[id] === 'object' ? overrides[id] : {}
+      const adapter = builtin ? builtin.adapter : override.adapter
+      if (!ADAPTERS[adapter]) return null
+      const base = builtin ?? {}
+      return {
+        ...base,
+        ...override,
+        id,
+        adapter,
+        label: override.label ?? base.label ?? id,
+        short: override.short ?? base.short ?? id,
+        keyRef: override.keyRef ?? base.keyRef ?? defaultKeyRef(id),
+      }
+    })
+    .filter(Boolean)
+}
+
 async function readJsonBody(req) {
   const chunks = []
   let size = 0
@@ -225,11 +263,7 @@ function sendJson(res, status, body, head = false) {
 export function apply(ctx, config = {}) {
   const cacheMs = (config.cacheSeconds ?? 30) * 1000
   const doFetch = config.fetchImpl ?? fetch
-  const providerConfigs = Object.entries(DEFAULTS).map(([id, defaults]) => ({
-    ...defaults,
-    ...(config.providers?.[id] ?? {}),
-    id,
-  }))
+  const providerConfigs = collectProviders(config)
   const providers = providerConfigs.filter((provider) => provider.enabled !== false)
 
   let cached
@@ -237,7 +271,7 @@ export function apply(ctx, config = {}) {
   async function readProvider(provider) {
     try {
       const key = await resolveKey(ctx, config, provider)
-      const data = await ADAPTERS[provider.id](provider, key, doFetch)
+      const data = await ADAPTERS[provider.adapter](provider, key, doFetch)
       return {
         id: provider.id,
         label: provider.label,
@@ -280,7 +314,9 @@ export function apply(ctx, config = {}) {
         label: provider.label,
         short: provider.short,
         keyRef: provider.keyRef,
+        adapter: provider.adapter,
         enabled: provider.enabled !== false,
+        custom: !(provider.id in BUILTIN),
       })),
     }
   }
@@ -318,24 +354,85 @@ export function apply(ctx, config = {}) {
           }
           try {
             const body = await readJsonBody(req)
-            const id = body?.id
-            const enabled = body?.enabled
-            if (typeof id !== 'string' || !(id in DEFAULTS) || typeof enabled !== 'boolean') {
-              throw new Error('expected { id, enabled }')
-            }
+            const action = body?.action ?? 'toggle'
             const entry = ctx.fiber?.entry
             const editor = ctx.get?.('configEditor')
             if (!entry || !editor) throw new Error('provider settings cannot be saved in this profile')
-            await editor.edit(entry, (current) => {
-              const existing = current.providers && typeof current.providers === 'object' ? current.providers : {}
-              const next = { ...existing }
-              const override = { ...(existing[id] ?? {}) }
-              if (enabled) delete override.enabled
-              else override.enabled = false
-              if (Object.keys(override).length > 0) next[id] = override
-              else delete next[id]
-              return { ...current, providers: next }
-            })
+
+            if (action === 'toggle') {
+              const id = body?.id
+              const enabled = body?.enabled
+              if (typeof id !== 'string' || !providerConfigs.some((provider) => provider.id === id) || typeof enabled !== 'boolean') {
+                throw new Error('expected { id, enabled }')
+              }
+              await editor.edit(entry, (current) => {
+                const existing = current.providers && typeof current.providers === 'object' ? current.providers : {}
+                const next = { ...existing }
+                const override = { ...(existing[id] ?? {}) }
+                if (enabled) delete override.enabled
+                else override.enabled = false
+                if (Object.keys(override).length > 0) next[id] = override
+                else delete next[id]
+                return { ...current, providers: next }
+              })
+            } else if (action === 'add') {
+              const input = body?.provider
+              if (!input || typeof input !== 'object') throw new Error('expected { provider }')
+              const id = typeof input.id === 'string' ? input.id.trim() : ''
+              if (!/^[a-z][a-z0-9-]*$/.test(id)) {
+                throw new Error('provider id must be lowercase letters, digits, and hyphens')
+              }
+              if (id in BUILTIN || providerConfigs.some((provider) => provider.id === id)) {
+                throw new Error(`provider ${id} already exists`)
+              }
+              const adapter = input.adapter
+              if (typeof adapter !== 'string' || !(adapter in ADAPTERS)) throw new Error('unknown adapter type')
+              const urlField = adapter === 'opencode-go' ? 'endpoint' : 'baseURL'
+              const url = typeof input[urlField] === 'string' ? input[urlField].trim() : ''
+              if (!url) throw new Error(`${urlField} is required`)
+              let parsed
+              try {
+                parsed = new URL(url)
+              } catch {
+                throw new Error('URL is invalid')
+              }
+              if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                throw new Error('URL must use http or https')
+              }
+              const keyRefInput = typeof input.keyRef === 'string' ? input.keyRef.trim() : ''
+              const keyRef = keyRefInput || defaultKeyRef(id)
+              if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(keyRef)) {
+                throw new Error('key ref must be an env-style identifier')
+              }
+              if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
+                if (!ctx.credentials?.set) throw new Error('credential store cannot save this key')
+                await ctx.credentials.set(keyRef, input.apiKey.trim())
+              }
+              const label = typeof input.label === 'string' && input.label.trim() ? input.label.trim() : id
+              const short = typeof input.short === 'string' && input.short.trim() ? input.short.trim() : label
+              await editor.edit(entry, (current) => {
+                const existing = current.providers && typeof current.providers === 'object' ? current.providers : {}
+                return {
+                  ...current,
+                  providers: {
+                    ...existing,
+                    [id]: { adapter, label, short, keyRef, [urlField]: url },
+                  },
+                }
+              })
+            } else if (action === 'remove') {
+              const id = body?.id
+              if (typeof id !== 'string' || id in BUILTIN) throw new Error('only custom providers can be removed')
+              await editor.edit(entry, (current) => {
+                const existing = current.providers && typeof current.providers === 'object' ? current.providers : {}
+                if (!(id in existing)) throw new Error(`provider ${id} not found`)
+                const next = { ...existing }
+                delete next[id]
+                return { ...current, providers: next }
+              })
+            } else {
+              throw new Error('unknown action')
+            }
             sendJson(res, 200, { ok: true })
           } catch (error) {
             sendJson(res, 400, { ok: false, error: error?.message ?? String(error) })

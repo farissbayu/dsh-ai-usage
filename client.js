@@ -30,6 +30,20 @@ window.__ModuleLoader__.load({
 				manageTitle: 'Providers',
 				done: 'Done',
 				saveFailed: 'Could not save provider settings',
+				add: 'Add provider',
+				providerId: 'Provider ID',
+				providerType: 'Type',
+				providerLabel: 'Display name',
+				keyRef: 'API key reference',
+				apiKey: 'API key',
+				endpoint: 'Usage endpoint',
+				baseURL: 'Base URL',
+				cancel: 'Cancel',
+				addSave: 'Add',
+				remove: 'Remove provider',
+				openCodeGo: 'OpenCode Go',
+				kenari: 'Kenari',
+				inferhub: 'InferHub',
 			},
 			id: {
 				title: 'Pemakaian provider',
@@ -53,6 +67,20 @@ window.__ModuleLoader__.load({
 				manageTitle: 'Provider',
 				done: 'Selesai',
 				saveFailed: 'Gagal menyimpan pengaturan provider',
+				add: 'Tambah provider',
+				providerId: 'ID provider',
+				providerType: 'Tipe',
+				providerLabel: 'Nama tampilan',
+				keyRef: 'Referensi API key',
+				apiKey: 'API key',
+				endpoint: 'Endpoint pemakaian',
+				baseURL: 'Base URL',
+				cancel: 'Batal',
+				addSave: 'Tambah',
+				remove: 'Hapus provider',
+				openCodeGo: 'OpenCode Go',
+				kenari: 'Kenari',
+				inferhub: 'InferHub',
 			},
 		}
 		// ponytail: bottom-right corner; swap `right`/`bottom` below for top-right.
@@ -72,9 +100,19 @@ window.__ModuleLoader__.load({
 			'.pu-head-actions{display:flex;align-items:center;gap:4px}',
 			'.pu-section{display:flex;flex-direction:column;gap:6px}',
 			'.pu-manage{display:flex;flex-direction:column;gap:6px}',
-			'.pu-manage-row{display:flex;align-items:center;gap:8px;cursor:pointer}',
-			'.pu-manage-row input{accent-color:var(--dsw-alias-brand-primary)}',
+			'.pu-manage-row{display:flex;align-items:center;gap:8px}',
+			'.pu-manage-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;cursor:pointer}',
+			'.pu-manage-toggle input{accent-color:var(--dsw-alias-brand-primary)}',
 			'.pu-manage-text{display:flex;flex-direction:column;min-width:0}',
+			'.pu-form{display:flex;flex-direction:column;gap:6px}',
+			'.pu-field{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--dsw-alias-label-tertiary)}',
+			'.pu-field input,.pu-field select{box-sizing:border-box;width:100%;height:28px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:6px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}',
+			'.pu-field input:focus-visible,.pu-field select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+			'.pu-form-actions{display:flex;align-items:center;gap:8px}',
+			'.pu-btn-small{all:unset;cursor:pointer;padding:3px 9px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);font-size:11px;color:var(--dsw-alias-label-primary)}',
+			'.pu-btn-small:hover{background:var(--dsw-alias-bg-layer-2)}',
+			'.pu-btn-small:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+			'.pu-btn-small:disabled{opacity:.6;cursor:default}',
 			'.pu-linkbtn{all:unset;align-self:flex-start;cursor:pointer;font-size:11px;color:var(--dsw-alias-brand-primary)}',
 			'.pu-linkbtn:hover{text-decoration:underline}',
 			'.pu-linkbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
@@ -210,6 +248,9 @@ window.__ModuleLoader__.load({
 			const [state, setState] = React.useState({ status: 'loading', providers: [] })
 			const [manageOpen, setManageOpen] = React.useState(false)
 			const [manage, setManage] = React.useState({ status: 'idle', providers: [], saving: null, error: null })
+			const [addOpen, setAddOpen] = React.useState(false)
+			const [form, setForm] = React.useState({ id: '', adapter: 'inferhub', label: '', keyRef: '', apiKey: '', url: '' })
+			const emptyForm = { id: '', adapter: 'inferhub', label: '', keyRef: '', apiKey: '', url: '' }
 
 			const load = React.useCallback(() => {
 				fetch(ROUTE, { headers: { accept: 'application/json' } })
@@ -273,6 +314,71 @@ window.__ModuleLoader__.load({
 				[load, loadManage, t],
 			)
 
+			const addProvider = React.useCallback(() => {
+				const id = form.id.trim()
+				if (!id) {
+					setManage((previous) => ({ ...previous, error: t('saveFailed') + ': ' + t('providerId') }))
+					return
+				}
+				const provider = {
+					id,
+					adapter: form.adapter,
+					label: form.label.trim() || id,
+					keyRef: form.keyRef.trim(),
+					apiKey: form.apiKey.trim(),
+				}
+				if (form.adapter === 'opencode-go') provider.endpoint = form.url.trim()
+				else provider.baseURL = form.url.trim()
+				setManage((previous) => ({ ...previous, saving: 'add', error: null }))
+				fetch(MANAGE_ROUTE, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json', accept: 'application/json' },
+					body: JSON.stringify({ action: 'add', provider }),
+				})
+					.then((response) => response.json())
+					.then((body) => {
+						if (!body || !body.ok) throw new Error((body && body.error) || t('saveFailed'))
+						setManage((previous) => ({ ...previous, saving: null }))
+						setAddOpen(false)
+						setForm(emptyForm)
+						load()
+						loadManage()
+					})
+					.catch((error) => {
+						setManage((previous) => ({
+							...previous,
+							saving: null,
+							error: t('saveFailed') + ': ' + ((error && error.message) || String(error)),
+						}))
+					})
+			}, [emptyForm, form, load, loadManage, t])
+
+			const removeProvider = React.useCallback(
+				(id) => {
+					setManage((previous) => ({ ...previous, saving: id, error: null }))
+					fetch(MANAGE_ROUTE, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json', accept: 'application/json' },
+						body: JSON.stringify({ action: 'remove', id }),
+					})
+						.then((response) => response.json())
+						.then((body) => {
+							if (!body || !body.ok) throw new Error((body && body.error) || t('saveFailed'))
+							setManage((previous) => ({ ...previous, saving: null }))
+							load()
+							loadManage()
+						})
+						.catch((error) => {
+							setManage((previous) => ({
+								...previous,
+								saving: null,
+								error: t('saveFailed') + ': ' + ((error && error.message) || String(error)),
+							}))
+						})
+				},
+				[load, loadManage, t],
+			)
+
 			React.useEffect(() => {
 				load()
 				const timer = setInterval(load, REFRESH_MS)
@@ -313,26 +419,151 @@ window.__ModuleLoader__.load({
 					? h('div', { className: 'pu-msg' }, t('loading') + '\u2026')
 					: manage.providers.map((provider) =>
 							h(
-								'label',
+								'div',
 								{ key: provider.id, className: 'pu-manage-row' },
-								h('input', {
-									type: 'checkbox',
-									checked: Boolean(provider.enabled),
-									disabled: manage.saving === provider.id,
-									onChange: (event) => toggleProvider(provider.id, event.target.checked),
-								}),
 								h(
-									'span',
-									{ className: 'pu-manage-text' },
-									h('span', { className: 'pu-name' }, provider.label || provider.id),
-									h('span', { className: 'pu-msg' }, provider.keyRef || ''),
+									'label',
+									{ className: 'pu-manage-toggle' },
+									h('input', {
+										type: 'checkbox',
+										checked: Boolean(provider.enabled),
+										disabled: manage.saving === provider.id,
+										onChange: (event) => toggleProvider(provider.id, event.target.checked),
+									}),
+									h(
+										'span',
+										{ className: 'pu-manage-text' },
+										h('span', { className: 'pu-name' }, provider.label || provider.id),
+										h('span', { className: 'pu-msg' }, provider.keyRef || ''),
+									),
+								),
+								provider.custom
+									? h(
+											'button',
+											{
+												type: 'button',
+												className: 'pu-btn',
+												'aria-label': t('remove'),
+												title: t('remove'),
+												disabled: manage.saving === provider.id,
+												onClick: () => removeProvider(provider.id),
+											},
+											'\u00d7',
+										)
+									: null,
+							),
+						),
+				addOpen
+					? h(
+							'div',
+							{ className: 'pu-form' },
+							h(
+								'label',
+								{ className: 'pu-field' },
+								h('span', null, t('providerId')),
+								h('input', {
+									value: form.id,
+									placeholder: 'my-provider',
+									onChange: (event) => setForm({ ...form, id: event.target.value }),
+								}),
+							),
+							h(
+								'label',
+								{ className: 'pu-field' },
+								h('span', null, t('providerType')),
+								h(
+									'select',
+									{
+										value: form.adapter,
+										onChange: (event) => setForm({ ...form, adapter: event.target.value }),
+									},
+									h('option', { value: 'opencode-go' }, t('openCodeGo')),
+									h('option', { value: 'kenari' }, t('kenari')),
+									h('option', { value: 'inferhub' }, t('inferhub')),
 								),
 							),
+							h(
+								'label',
+								{ className: 'pu-field' },
+								h('span', null, t('providerLabel')),
+								h('input', {
+									value: form.label,
+									onChange: (event) => setForm({ ...form, label: event.target.value }),
+								}),
+							),
+							h(
+								'label',
+								{ className: 'pu-field' },
+								h('span', null, t('keyRef')),
+								h('input', {
+									value: form.keyRef,
+									placeholder: 'MY_PROVIDER_API_KEY',
+									onChange: (event) => setForm({ ...form, keyRef: event.target.value }),
+								}),
+							),
+							h(
+								'label',
+								{ className: 'pu-field' },
+								h('span', null, t('apiKey')),
+								h('input', {
+									type: 'password',
+									value: form.apiKey,
+									autoComplete: 'off',
+									onChange: (event) => setForm({ ...form, apiKey: event.target.value }),
+								}),
+							),
+							h(
+								'label',
+								{ className: 'pu-field' },
+								h('span', null, form.adapter === 'opencode-go' ? t('endpoint') : t('baseURL')),
+								h('input', {
+									value: form.url,
+									placeholder:
+										form.adapter === 'opencode-go'
+											? 'https://provider.example/usage'
+											: form.adapter === 'kenari'
+												? 'https://kenari.id'
+												: 'https://api.inferhub.dev',
+									onChange: (event) => setForm({ ...form, url: event.target.value }),
+								}),
+							),
+							h(
+								'div',
+								{ className: 'pu-form-actions' },
+								h(
+									'button',
+									{
+										type: 'button',
+										className: 'pu-btn-small',
+										disabled: manage.saving === 'add',
+										onClick: addProvider,
+									},
+									manage.saving === 'add' ? t('loading') + '\u2026' : t('addSave'),
+								),
+								h(
+									'button',
+									{
+										type: 'button',
+										className: 'pu-linkbtn',
+										onClick: () => setAddOpen(false),
+									},
+									t('cancel'),
+								),
+							),
+						)
+					: h(
+							'button',
+							{
+								type: 'button',
+								className: 'pu-btn-small',
+								onClick: () => setAddOpen(true),
+							},
+							'+ ' + t('add'),
 						),
 				manage.error ? h('div', { className: 'pu-error' }, manage.error) : null,
 				h(
 					'button',
-					{ type: 'button', className: 'pu-linkbtn', onClick: () => setManageOpen(false) },
+					{ type: 'button', className: 'pu-linkbtn', onClick: () => { setManageOpen(false); setAddOpen(false) } },
 					t('done'),
 				),
 			)
