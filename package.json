@@ -1,9 +1,9 @@
 {
-  "name": "@local/dsh-plugin-kenari-usage",
+  "name": "@local/dsh-plugin-provider-usage",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Kenari quota and balance meter in the DSH Web composer.",
+  "description": "OpenCode Go, Kenari, and InferHub usage/clients meter in the DSH Web composer.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

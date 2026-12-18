@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Kenari Usage",
-    "description": "Shows the current Kenari plan quota (5-hour, weekly, monthly) and account balance in the Web composer."
+    "title": "Provider Usage",
+    "description": "Shows OpenCode Go, Kenari, and InferHub subscription usage, quota, and balances in the Web composer."
   }
 }
