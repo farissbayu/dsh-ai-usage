@@ -5,6 +5,7 @@ window.__ModuleLoader__.load({
 		const h = React.createElement
 		const NS = 'providerUsage'
 		const ROUTE = '/dsh-plugins/provider-usage'
+		const MANAGE_ROUTE = '/dsh-plugins/provider-usage/manage'
 		const REFRESH_MS = 60000
 		const dicts = {
 			en: {
@@ -25,6 +26,10 @@ window.__ModuleLoader__.load({
 				loading: 'Loading',
 				failed: 'Usage unavailable',
 				noProviders: 'No providers configured',
+				manage: 'Manage providers',
+				manageTitle: 'Providers',
+				done: 'Done',
+				saveFailed: 'Could not save provider settings',
 			},
 			id: {
 				title: 'Pemakaian provider',
@@ -44,6 +49,10 @@ window.__ModuleLoader__.load({
 				loading: 'Memuat',
 				failed: 'Pemakaian tidak tersedia',
 				noProviders: 'Belum ada provider yang dikonfigurasi',
+				manage: 'Kelola provider',
+				manageTitle: 'Provider',
+				done: 'Selesai',
+				saveFailed: 'Gagal menyimpan pengaturan provider',
 			},
 		}
 		// ponytail: bottom-right corner; swap `right`/`bottom` below for top-right.
@@ -60,7 +69,15 @@ window.__ModuleLoader__.load({
 			'.pu-panel{position:absolute;right:0;bottom:calc(100% + 8px);display:none;flex-direction:column;gap:10px;min-width:260px;max-width:360px;max-height:70vh;overflow-y:auto;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l1)}',
 			'.pu-root:hover .pu-panel,.pu-root:focus-within .pu-panel{display:flex}',
 			'.pu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--dsw-alias-label-primary);font-weight:600}',
+			'.pu-head-actions{display:flex;align-items:center;gap:4px}',
 			'.pu-section{display:flex;flex-direction:column;gap:6px}',
+			'.pu-manage{display:flex;flex-direction:column;gap:6px}',
+			'.pu-manage-row{display:flex;align-items:center;gap:8px;cursor:pointer}',
+			'.pu-manage-row input{accent-color:var(--dsw-alias-brand-primary)}',
+			'.pu-manage-text{display:flex;flex-direction:column;min-width:0}',
+			'.pu-linkbtn{all:unset;align-self:flex-start;cursor:pointer;font-size:11px;color:var(--dsw-alias-brand-primary)}',
+			'.pu-linkbtn:hover{text-decoration:underline}',
+			'.pu-linkbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
 			'.pu-section+.pu-section{padding-top:9px;border-top:1px solid var(--dsw-alias-border-l1)}',
 			'.pu-name{font-weight:600;color:var(--dsw-alias-label-primary)}',
 			'.pu-row{display:flex;align-items:center;gap:8px;white-space:nowrap}',
@@ -191,6 +208,8 @@ window.__ModuleLoader__.load({
 		function UsageWidget(props) {
 			const t = typeof props.t === 'function' ? props.t : (key) => (dicts.en[key] ?? key)
 			const [state, setState] = React.useState({ status: 'loading', providers: [] })
+			const [manageOpen, setManageOpen] = React.useState(false)
+			const [manage, setManage] = React.useState({ status: 'idle', providers: [], saving: null, error: null })
 
 			const load = React.useCallback(() => {
 				fetch(ROUTE, { headers: { accept: 'application/json' } })
@@ -204,6 +223,56 @@ window.__ModuleLoader__.load({
 					})
 			}, [])
 
+			const loadManage = React.useCallback(() => {
+				setManage((previous) => ({ ...previous, status: 'loading', error: null }))
+				fetch(MANAGE_ROUTE, { headers: { accept: 'application/json' } })
+					.then((response) => response.json())
+					.then((body) => {
+						if (!body || !Array.isArray(body.providers)) throw new Error('request failed')
+						setManage({ status: 'ready', providers: body.providers, saving: null, error: null })
+					})
+					.catch((error) => {
+						setManage({
+							status: 'error',
+							providers: [],
+							saving: null,
+							error: (error && error.message) || String(error),
+						})
+					})
+			}, [])
+
+			const toggleProvider = React.useCallback(
+				(id, enabled) => {
+					setManage((previous) => ({ ...previous, saving: id, error: null }))
+					fetch(MANAGE_ROUTE, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json', accept: 'application/json' },
+						body: JSON.stringify({ id, enabled }),
+					})
+						.then((response) => response.json())
+						.then((body) => {
+							if (!body || !body.ok) throw new Error((body && body.error) || t('saveFailed'))
+							setManage((previous) => ({
+								...previous,
+								saving: null,
+								providers: previous.providers.map((provider) =>
+									provider.id === id ? { ...provider, enabled } : provider,
+								),
+							}))
+							load()
+							loadManage()
+						})
+						.catch((error) => {
+							setManage((previous) => ({
+								...previous,
+								saving: null,
+								error: t('saveFailed') + ': ' + ((error && error.message) || String(error)),
+							}))
+						})
+				},
+				[load, loadManage, t],
+			)
+
 			React.useEffect(() => {
 				load()
 				const timer = setInterval(load, REFRESH_MS)
@@ -215,9 +284,59 @@ window.__ModuleLoader__.load({
 				{ type: 'button', className: 'pu-btn', 'aria-label': t('refresh'), title: t('refresh'), onClick: load },
 				'\u21bb',
 			)
+			const manageButton = h(
+				'button',
+				{
+					type: 'button',
+					className: 'pu-btn',
+					'aria-label': t('manage'),
+					'aria-pressed': manageOpen,
+					title: t('manage'),
+					onClick: () => {
+						if (manageOpen) {
+							setManageOpen(false)
+							return
+						}
+						setManageOpen(true)
+						loadManage()
+					},
+				},
+				'\u2699',
+			)
 
 			const providers = state.providers || []
 			const loading = state.status === 'loading'
+			const managePanel = h(
+				'div',
+				{ className: 'pu-manage' },
+				manage.status === 'loading'
+					? h('div', { className: 'pu-msg' }, t('loading') + '\u2026')
+					: manage.providers.map((provider) =>
+							h(
+								'label',
+								{ key: provider.id, className: 'pu-manage-row' },
+								h('input', {
+									type: 'checkbox',
+									checked: Boolean(provider.enabled),
+									disabled: manage.saving === provider.id,
+									onChange: (event) => toggleProvider(provider.id, event.target.checked),
+								}),
+								h(
+									'span',
+									{ className: 'pu-manage-text' },
+									h('span', { className: 'pu-name' }, provider.label || provider.id),
+									h('span', { className: 'pu-msg' }, provider.keyRef || ''),
+								),
+							),
+						),
+				manage.error ? h('div', { className: 'pu-error' }, manage.error) : null,
+				h(
+					'button',
+					{ type: 'button', className: 'pu-linkbtn', onClick: () => setManageOpen(false) },
+					t('done'),
+				),
+			)
+
 			return h(
 				'div',
 				{ className: 'pu-root', tabIndex: 0 },
@@ -237,12 +356,19 @@ window.__ModuleLoader__.load({
 				h(
 					'div',
 					{ className: 'pu-panel' },
-					h('div', { className: 'pu-head' }, h('span', null, t('title')), refresh),
-					state.status === 'error'
-						? h('div', { className: 'pu-error' }, t('failed') + ': ' + state.message)
-						: providers.length === 0
-							? h('div', { className: 'pu-msg' }, loading ? t('loading') + '\u2026' : t('noProviders'))
-							: providers.map((provider) => h(Section, { key: provider.id, t, provider })),
+					h(
+						'div',
+						{ className: 'pu-head' },
+						h('span', null, manageOpen ? t('manageTitle') : t('title')),
+						h('div', { className: 'pu-head-actions' }, manageButton, refresh),
+					),
+					manageOpen
+						? managePanel
+						: state.status === 'error'
+							? h('div', { className: 'pu-error' }, t('failed') + ': ' + state.message)
+							: providers.length === 0
+								? h('div', { className: 'pu-msg' }, loading ? t('loading') + '\u2026' : t('noProviders'))
+								: providers.map((provider) => h(Section, { key: provider.id, t, provider })),
 				),
 			)
 		}

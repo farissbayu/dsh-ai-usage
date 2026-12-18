@@ -145,4 +145,65 @@ assert.equal(partialById.kenari.ok, true)
 assert.equal(partialById.inferhub.ok, false)
 assert.match(partialById.inferhub.error, /connection refused/)
 
+// Provider management: list all providers and persist one toggle through configEditor.
+async function callManage(route, body) {
+  const req =
+    body === undefined
+      ? { method: 'GET' }
+      : {
+          method: 'POST',
+          async *[Symbol.asyncIterator]() {
+            yield Buffer.from(JSON.stringify(body))
+          },
+        }
+  const res = {
+    writeHead(code, headers) {
+      this.code = code
+      Object.assign(this, headers)
+      return this
+    },
+    end(text) {
+      this.body = text
+    },
+  }
+  await route.handler(req, res)
+  return { code: res.code, body: JSON.parse(res.body) }
+}
+
+routes.length = 0
+let savedConfig = null
+const manageCtx = makeCtx(undefined)
+manageCtx.fiber = { entry: { id: 'provider-usage' } }
+manageCtx.get = (name) =>
+  name === 'configEditor'
+    ? {
+        edit: async (entry, change) => {
+          assert.equal(entry.id, 'provider-usage')
+          savedConfig = change({ providers: { kenari: { baseURL: 'https://custom.example' } } }, {})
+        },
+      }
+    : undefined
+apply(manageCtx, {
+  authFile: '/nonexistent/credentials.yml',
+  providers: { 'opencode-go': { authFile: '/nonexistent/opencode-auth.json' } },
+})
+const listed = await callManage(routes[1])
+assert.deepEqual(
+  listed.body.providers.map((provider) => [provider.id, provider.enabled]),
+  [
+    ['opencode-go', true],
+    ['kenari', true],
+    ['inferhub', true],
+  ],
+)
+const toggled = await callManage(routes[1], { id: 'kenari', enabled: false })
+assert.equal(toggled.code, 200)
+assert.equal(toggled.body.ok, true)
+assert.equal(savedConfig.providers.kenari.enabled, false)
+assert.equal(savedConfig.providers.kenari.baseURL, 'https://custom.example')
+
+const invalid = await callManage(routes[1], { id: 'unknown', enabled: false })
+assert.equal(invalid.code, 400)
+assert.equal(invalid.body.ok, false)
+
 console.log('provider-usage self-check ok')

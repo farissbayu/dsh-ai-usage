@@ -5,6 +5,7 @@ import { join } from 'node:path'
 /** The route the Client half reads; API keys never leave the Host. */
 // ponytail: unauthenticated loopback route (usage/balance only). Add a token check if the GUI is ever exposed beyond 127.0.0.1.
 const ROUTE = '/dsh-plugins/provider-usage'
+const MANAGE_ROUTE = '/dsh-plugins/provider-usage/manage'
 const USER_AGENT = 'dsh-provider-usage/1.0'
 
 export const inject = ['webServer', 'credentials']
@@ -203,12 +204,33 @@ const ADAPTERS = {
   inferhub: readInferHub,
 }
 
+async function readJsonBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 64 * 1024) throw new Error('request body too large')
+    chunks.push(chunk)
+  }
+  if (chunks.length === 0) return {}
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+function sendJson(res, status, body, head = false) {
+  const text = JSON.stringify(body)
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(head ? undefined : text)
+}
+
 export function apply(ctx, config = {}) {
   const cacheMs = (config.cacheSeconds ?? 30) * 1000
   const doFetch = config.fetchImpl ?? fetch
-  const providers = Object.entries(DEFAULTS)
-    .map(([id, defaults]) => ({ ...defaults, ...(config.providers?.[id] ?? {}), id }))
-    .filter((provider) => provider.enabled !== false)
+  const providerConfigs = Object.entries(DEFAULTS).map(([id, defaults]) => ({
+    ...defaults,
+    ...(config.providers?.[id] ?? {}),
+    id,
+  }))
+  const providers = providerConfigs.filter((provider) => provider.enabled !== false)
 
   let cached
 
@@ -251,6 +273,18 @@ export function apply(ctx, config = {}) {
     return body
   }
 
+  function manageList() {
+    return {
+      providers: providerConfigs.map((provider) => ({
+        id: provider.id,
+        label: provider.label,
+        short: provider.short,
+        keyRef: provider.keyRef,
+        enabled: provider.enabled !== false,
+      })),
+    }
+  }
+
   ctx.effect(
     () =>
       ctx.webServer.register({
@@ -261,11 +295,53 @@ export function apply(ctx, config = {}) {
             res.writeHead(405, { allow: 'GET, HEAD' }).end()
             return
           }
-          const text = JSON.stringify(await read())
-          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-          res.end(req.method === 'HEAD' ? undefined : text)
+          sendJson(res, 200, await read(), req.method === 'HEAD')
         },
       }),
     'provider-usage: usage route',
+  )
+
+  // ponytail: loopback-only config edit. Move behind the settings service if the GUI is exposed remotely.
+  ctx.effect(
+    () =>
+      ctx.webServer.register({
+        kind: 'exact',
+        path: MANAGE_ROUTE,
+        async handler(req, res) {
+          if (req.method === 'GET' || req.method === 'HEAD') {
+            sendJson(res, 200, manageList(), req.method === 'HEAD')
+            return
+          }
+          if (req.method !== 'POST') {
+            res.writeHead(405, { allow: 'GET, HEAD, POST' }).end()
+            return
+          }
+          try {
+            const body = await readJsonBody(req)
+            const id = body?.id
+            const enabled = body?.enabled
+            if (typeof id !== 'string' || !(id in DEFAULTS) || typeof enabled !== 'boolean') {
+              throw new Error('expected { id, enabled }')
+            }
+            const entry = ctx.fiber?.entry
+            const editor = ctx.get?.('configEditor')
+            if (!entry || !editor) throw new Error('provider settings cannot be saved in this profile')
+            await editor.edit(entry, (current) => {
+              const existing = current.providers && typeof current.providers === 'object' ? current.providers : {}
+              const next = { ...existing }
+              const override = { ...(existing[id] ?? {}) }
+              if (enabled) delete override.enabled
+              else override.enabled = false
+              if (Object.keys(override).length > 0) next[id] = override
+              else delete next[id]
+              return { ...current, providers: next }
+            })
+            sendJson(res, 200, { ok: true })
+          } catch (error) {
+            sendJson(res, 400, { ok: false, error: error?.message ?? String(error) })
+          }
+        },
+      }),
+    'provider-usage: manage route',
   )
 }
