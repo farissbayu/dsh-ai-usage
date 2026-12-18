@@ -54,6 +54,14 @@ The same provider can be declared in `~/.dsh/profiles/<profile>/cordis.patch.yml
 Custom providers are stored under `providers.<id>` and can be removed from the
 same management panel. Built-in providers can only be disabled, not removed.
 
+## Pin providers
+
+Each provider in the management panel has a **Pin** / **Pinned** button.
+Pinned providers appear as compact pills in the corner; unpinned providers
+stay in the hover panel. When nothing is pinned, a generic **Usage** pill
+keeps the panel reachable. Set `pinned: false` on a provider in
+`cordis.patch.yml` to unpin it from config.
+
 ## New API formats
 
 The management panel can add providers that speak one of the three built-in

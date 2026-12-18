@@ -41,6 +41,10 @@ window.__ModuleLoader__.load({
 				cancel: 'Cancel',
 				addSave: 'Add',
 				remove: 'Remove provider',
+				pin: 'Pin',
+				pinned: 'Pinned',
+				pinHint: 'Show in corner',
+				unpinHint: 'Hide from corner',
 				openCodeGo: 'OpenCode Go',
 				kenari: 'Kenari',
 				inferhub: 'InferHub',
@@ -78,6 +82,10 @@ window.__ModuleLoader__.load({
 				cancel: 'Batal',
 				addSave: 'Tambah',
 				remove: 'Hapus provider',
+				pin: 'Pin',
+				pinned: 'Dipin',
+				pinHint: 'Tampilkan di pojok',
+				unpinHint: 'Sembunyikan dari pojok',
 				openCodeGo: 'OpenCode Go',
 				kenari: 'Kenari',
 				inferhub: 'InferHub',
@@ -104,6 +112,8 @@ window.__ModuleLoader__.load({
 			'.pu-manage-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;cursor:pointer}',
 			'.pu-manage-toggle input{accent-color:var(--dsw-alias-brand-primary)}',
 			'.pu-manage-text{display:flex;flex-direction:column;min-width:0}',
+			'.pu-manage-actions{display:flex;align-items:center;gap:4px;margin-left:auto}',
+			'.pu-pin-active{color:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary)}',
 			'.pu-form{display:flex;flex-direction:column;gap:6px}',
 			'.pu-field{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--dsw-alias-label-tertiary)}',
 			'.pu-field input,.pu-field select{box-sizing:border-box;width:100%;height:28px;padding:0 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:6px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px}',
@@ -379,6 +389,37 @@ window.__ModuleLoader__.load({
 				[load, loadManage, t],
 			)
 
+			const pinProvider = React.useCallback(
+				(id, pinned) => {
+					setManage((previous) => ({ ...previous, saving: id, error: null }))
+					fetch(MANAGE_ROUTE, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json', accept: 'application/json' },
+						body: JSON.stringify({ action: 'pin', id, pinned }),
+					})
+						.then((response) => response.json())
+						.then((body) => {
+							if (!body || !body.ok) throw new Error((body && body.error) || t('saveFailed'))
+							setManage((previous) => ({
+								...previous,
+								saving: null,
+								providers: previous.providers.map((provider) =>
+									provider.id === id ? { ...provider, pinned } : provider,
+								),
+							}))
+							load()
+						})
+						.catch((error) => {
+							setManage((previous) => ({
+								...previous,
+								saving: null,
+								error: t('saveFailed') + ': ' + ((error && error.message) || String(error)),
+							}))
+						})
+				},
+				[load, t],
+			)
+
 			React.useEffect(() => {
 				load()
 				const timer = setInterval(load, REFRESH_MS)
@@ -411,6 +452,7 @@ window.__ModuleLoader__.load({
 			)
 
 			const providers = state.providers || []
+			const pinnedProviders = providers.filter((provider) => provider.pinned !== false)
 			const loading = state.status === 'loading'
 			const managePanel = h(
 				'div',
@@ -437,20 +479,37 @@ window.__ModuleLoader__.load({
 										h('span', { className: 'pu-msg' }, provider.keyRef || ''),
 									),
 								),
-								provider.custom
-									? h(
-											'button',
-											{
-												type: 'button',
-												className: 'pu-btn',
-												'aria-label': t('remove'),
-												title: t('remove'),
-												disabled: manage.saving === provider.id,
-												onClick: () => removeProvider(provider.id),
-											},
-											'\u00d7',
-										)
-									: null,
+								h(
+									'div',
+									{ className: 'pu-manage-actions' },
+									h(
+										'button',
+										{
+											type: 'button',
+											className: 'pu-btn-small' + (provider.pinned ? ' pu-pin-active' : ''),
+											'aria-label': provider.pinned ? t('unpinHint') : t('pinHint'),
+											'aria-pressed': Boolean(provider.pinned),
+											title: provider.pinned ? t('unpinHint') : t('pinHint'),
+											disabled: manage.saving === provider.id,
+											onClick: () => pinProvider(provider.id, !provider.pinned),
+										},
+										provider.pinned ? t('pinned') : t('pin'),
+									),
+									provider.custom
+										? h(
+												'button',
+												{
+													type: 'button',
+													className: 'pu-btn',
+													'aria-label': t('remove'),
+													title: t('remove'),
+													disabled: manage.saving === provider.id,
+													onClick: () => removeProvider(provider.id),
+												},
+												'\u00d7',
+											)
+										: null,
+								),
 							),
 						),
 				addOpen
@@ -575,8 +634,8 @@ window.__ModuleLoader__.load({
 				h(
 					'div',
 					{ className: 'pu-pills' },
-					providers.length > 0
-						? providers.map((provider) => h(Pill, { key: provider.id, provider: { ...provider, _loading: loading } }))
+					pinnedProviders.length > 0
+						? pinnedProviders.map((provider) => h(Pill, { key: provider.id, provider: { ...provider, _loading: loading } }))
 						: h(
 								'span',
 								{ className: 'pu-pill' },

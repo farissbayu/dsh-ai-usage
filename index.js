@@ -276,6 +276,7 @@ export function apply(ctx, config = {}) {
         id: provider.id,
         label: provider.label,
         short: provider.short,
+        pinned: provider.pinned !== false,
         ok: true,
         fetchedAt: new Date().toISOString(),
         ...data,
@@ -285,6 +286,7 @@ export function apply(ctx, config = {}) {
         id: provider.id,
         label: provider.label,
         short: provider.short,
+        pinned: provider.pinned !== false,
         ok: false,
         fetchedAt: new Date().toISOString(),
         error: error?.message ?? String(error),
@@ -316,6 +318,7 @@ export function apply(ctx, config = {}) {
         keyRef: provider.keyRef,
         adapter: provider.adapter,
         enabled: provider.enabled !== false,
+        pinned: provider.pinned !== false,
         custom: !(provider.id in BUILTIN),
       })),
     }
@@ -371,6 +374,22 @@ export function apply(ctx, config = {}) {
                 const override = { ...(existing[id] ?? {}) }
                 if (enabled) delete override.enabled
                 else override.enabled = false
+                if (Object.keys(override).length > 0) next[id] = override
+                else delete next[id]
+                return { ...current, providers: next }
+              })
+            } else if (action === 'pin') {
+              const id = body?.id
+              const pinned = body?.pinned
+              if (typeof id !== 'string' || !providerConfigs.some((provider) => provider.id === id) || typeof pinned !== 'boolean') {
+                throw new Error('expected { id, pinned }')
+              }
+              await editor.edit(entry, (current) => {
+                const existing = current.providers && typeof current.providers === 'object' ? current.providers : {}
+                const next = { ...existing }
+                const override = { ...(existing[id] ?? {}) }
+                if (pinned) delete override.pinned
+                else override.pinned = false
                 if (Object.keys(override).length > 0) next[id] = override
                 else delete next[id]
                 return { ...current, providers: next }
